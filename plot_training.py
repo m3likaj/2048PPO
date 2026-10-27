@@ -22,6 +22,7 @@ Usage:
 import argparse
 import csv
 import os
+import statistics
 
 import matplotlib
 matplotlib.use('Agg')
@@ -29,6 +30,16 @@ import matplotlib.pyplot as plt
 
 MILESTONES = [(13, '8192'), (14, '16384'), (15, '32768'),
               (16, '65536'), (17, '131072')]
+
+# Masking of resume dips. When training restarts from a checkpoint the
+# windowed running-average buffers reset, so the first logged row(s) after a
+# resume report a near-empty average -- a sharp downward spike that is a
+# logging artifact, not a real drop in the agent. We NaN those points so the
+# curve draws continuously across them. A point is treated as a dip when it
+# sits more than (1 - MASK_FACTOR) below the median of its local neighbours.
+MASK_DIPS = True
+MASK_FACTOR = 0.6     # mask points < 0.6 * local median (>40% below trend)
+MASK_WINDOW = 7       # neighbours on each side used for the local median
 
 
 def _f(row, key):
@@ -44,7 +55,34 @@ def load_rows(csv_path):
         return [dict(r) for r in csv.DictReader(f)]
 
 
+def _mask_resume_dips(ys, w=MASK_WINDOW, factor=MASK_FACTOR):
+    """Set sharp isolated downward spikes (resume artifacts) to NaN.
+
+    A point is masked only when it is well below the median of its finite
+    neighbours, so a steadily rising/falling curve or ordinary noise is left
+    untouched -- only the deep V at a resume boundary is removed.
+    """
+    ys = list(ys)
+    n = len(ys)
+    out = ys[:]
+    for i in range(n):
+        yi = ys[i]
+        if yi != yi:                      # already NaN
+            continue
+        lo, hi = max(0, i - w), min(n, i + w + 1)
+        neigh = [ys[j] for j in range(lo, hi)
+                 if j != i and ys[j] == ys[j]]
+        if len(neigh) < 3:
+            continue
+        med = statistics.median(neigh)
+        if med == med and med > 0 and yi < factor * med:
+            out[i] = float('nan')
+    return out
+
+
 def _finite(xs, ys):
+    if MASK_DIPS:
+        ys = _mask_resume_dips(ys)
     pts = [(x, y) for x, y in zip(xs, ys)
            if y == y and y not in (float('inf'), float('-inf'))]
     return ([p[0] for p in pts], [p[1] for p in pts])
@@ -170,7 +208,11 @@ if __name__ == '__main__':
     p.add_argument('--csv', type=str, required=True)
     p.add_argument('--out', type=str, default=None,
                    help='default: <csv dir>/plots')
+    p.add_argument('--keep-dips', action='store_true',
+                   help='Do NOT mask resume-boundary spikes (show raw curves).')
     a = p.parse_args()
+    if a.keep_dips:
+        MASK_DIPS = False
     out = a.out or os.path.join(os.path.dirname(a.csv), 'plots')
     for path in make_plots(a.csv, out):
         print(path)
