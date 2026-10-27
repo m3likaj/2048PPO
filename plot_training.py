@@ -32,14 +32,20 @@ MILESTONES = [(13, '8192'), (14, '16384'), (15, '32768'),
               (16, '65536'), (17, '131072')]
 
 # Masking of resume dips. When training restarts from a checkpoint the
-# windowed running-average buffers reset, so the first logged row(s) after a
-# resume report a near-empty average -- a sharp downward spike that is a
-# logging artifact, not a real drop in the agent. We NaN those points so the
-# curve draws continuously across them. A point is treated as a dip when it
-# sits more than (1 - MASK_FACTOR) below the median of its local neighbours.
+# windowed running-average buffers reset, so the rows right after a resume
+# report a near-empty average: a sharp drop followed by a recovery ramp over
+# several rows back to the established level. That whole V is a logging
+# artifact, not a real regression, so we NaN it and the curve draws straight
+# across the resume. We detect the drop (a point well below the trailing
+# trend) and then mask forward until the curve climbs back to its pre-drop
+# level -- this removes the ramp too, not just the deepest point. The leading
+# edge of the log (which itself starts at a resume) is handled the same way
+# against a forward reference.
 MASK_DIPS = True
-MASK_FACTOR = 0.6     # mask points < 0.6 * local median (>40% below trend)
-MASK_WINDOW = 7       # neighbours on each side used for the local median
+MASK_DROP = 0.80      # a point < 0.80 * trailing trend starts a dip
+MASK_RECOVER = 0.93   # keep masking until back >= 0.93 * pre-drop level
+MASK_TREND = 20       # trailing finite points used to estimate the trend
+MASK_MAXSPAN = 800    # safety cap on how many rows one dip may mask
 
 
 def _f(row, key):
@@ -55,28 +61,64 @@ def load_rows(csv_path):
         return [dict(r) for r in csv.DictReader(f)]
 
 
-def _mask_resume_dips(ys, w=MASK_WINDOW, factor=MASK_FACTOR):
-    """Set sharp isolated downward spikes (resume artifacts) to NaN.
+def _mask_resume_dips(ys, drop=MASK_DROP, recover=MASK_RECOVER,
+                      trend=MASK_TREND, max_span=MASK_MAXSPAN):
+    """NaN out resume-boundary dips, including the recovery ramp.
 
-    A point is masked only when it is well below the median of its finite
-    neighbours, so a steadily rising/falling curve or ordinary noise is left
-    untouched -- only the deep V at a resume boundary is removed.
+    A resume shows up as a value well below the recent trend; from there the
+    curve ramps back up over several rows. We detect the drop and mask forward
+    until the curve has recovered to ~`recover` of the pre-drop level, so the
+    whole V (deep point AND ramp) is removed. Ordinary noise and the genuine
+    rising/falling trend are left untouched because they never fall below
+    `drop` * trend. The leading run of points (the log itself begins at a
+    resume) is masked against a forward reference.
     """
     ys = list(ys)
     n = len(ys)
     out = ys[:]
-    for i in range(n):
-        yi = ys[i]
-        if yi != yi:                      # already NaN
+    fin = [i for i in range(n) if ys[i] == ys[i]]
+    if len(fin) < 5:
+        return out
+
+    def mask_region(start, ref, sustain=3):
+        """Mask sub-`recover*ref` points from `start` until the curve holds
+        above the level for `sustain` consecutive points. Returns next index."""
+        j, good, nxt = start, 0, start
+        while j < n and (j - start) < max_span:
+            if ys[j] == ys[j] and ys[j] >= recover * ref:
+                good += 1
+                if good >= sustain:
+                    break
+            else:
+                good = 0
+                if ys[j] == ys[j]:
+                    out[j] = float('nan')
+                nxt = j + 1
+            j += 1
+        return nxt
+
+    # Leading-edge dip: the log itself begins at a resume. Reference = upper
+    # third of a wide forward window (dominated by the post-ramp plateau, not
+    # the ramp), then mask the initial depressed run.
+    head = sorted(ys[i] for i in fin[:max(20, 3 * trend)])
+    fwd_ref = statistics.median(head[2 * len(head) // 3:]) if head else None
+    start_i = fin[0]
+    if fwd_ref and fwd_ref > 0 and ys[start_i] < recover * fwd_ref:
+        mask_region(start_i, fwd_ref)
+
+    # Main pass: trailing-trend drop detection + recover-to-level masking.
+    kept = []
+    i = 0
+    while i < n:
+        if ys[i] != ys[i] or out[i] != out[i]:   # NaN or already masked
+            i += 1
             continue
-        lo, hi = max(0, i - w), min(n, i + w + 1)
-        neigh = [ys[j] for j in range(lo, hi)
-                 if j != i and ys[j] == ys[j]]
-        if len(neigh) < 3:
+        ref = statistics.median(kept[-trend:]) if len(kept) >= 5 else None
+        if ref and ref > 0 and ys[i] < drop * ref:
+            i = mask_region(i, ref)
             continue
-        med = statistics.median(neigh)
-        if med == med and med > 0 and yi < factor * med:
-            out[i] = float('nan')
+        kept.append(ys[i])
+        i += 1
     return out
 
 
