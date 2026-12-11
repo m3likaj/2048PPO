@@ -26,7 +26,7 @@ max-tile average ≈ 40 981, with a ~3.47 M-parameter network.
 | `test_exactness.py` | 14 tests proving the port matches the C semantics | — |
 | `reference/` | verbatim `g2048.h`, `g2048.ini`, `LICENSE` from the branch | — |
 | `plot_training.py` | milestone (earned/scaffolded), loss, EV, and run plots | — |
-| `kaggle_2048.ipynb` | ready-to-run Kaggle notebook | — |
+| `choe_baseline_replication.ipynb` | ready-to-run Kaggle notebook | — |
 | `run_hpc.sbatch` | single-GPU SLURM job script | — |
 
 ## Every variable, verbatim

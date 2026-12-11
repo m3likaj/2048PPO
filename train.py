@@ -372,27 +372,7 @@ class Trainer:
     def checkpoint(self, name):
         os.makedirs(self.run_dir, exist_ok=True)
         path = os.path.join(self.run_dir, name)
-        torch.save({
-            'policy': self.policy.state_dict(),
-            'optimizer': self.optimizer.state_dict(),
-            'scheduler': self.scheduler.state_dict(),
-            'epoch': self.epoch,
-            'global_step': self.global_step,
-            'xcum': dict(self.xcum),
-            'reports_written': self.reports_written,
-            'lifetime_max_tile': self.env.lifetime_max_tile.detach().cpu(),
-            'rng': {
-               'env_gen': self.env.gen.get_state(),
-        'torch_cpu': torch.get_rng_state(),
-        'torch_cuda': (torch.cuda.get_rng_state_all()
-                       if torch.cuda.is_available() else None),
-        'numpy': np.random.get_state(),
-        },
-            'config': {k: v for k, v in self.cfg.items()},
-        }, path)
-        # latest.pt duplicates the full state so --resume (added for
-        # Kaggle session limits) can always pick up exactly where it left off.
-        torch.save({
+        state = {
             'policy': self.policy.state_dict(),
             'optimizer': self.optimizer.state_dict(),
             'scheduler': self.scheduler.state_dict(),
@@ -409,7 +389,11 @@ class Trainer:
                 'numpy': np.random.get_state(),
             },
             'config': {k: v for k, v in self.cfg.items()},
-        }, os.path.join(self.run_dir, 'latest.pt'))
+        }
+        # Build the state once; save it to the numbered checkpoint AND to
+        # latest.pt (the full-state file --resume reads). Two files, one dict.
+        torch.save(state, path)
+        torch.save(state, os.path.join(self.run_dir, 'latest.pt'))
         return path
 
 

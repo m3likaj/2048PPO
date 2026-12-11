@@ -9,7 +9,7 @@ Max columns are maxima over flush-means, not single-episode maxima.
 
 Usage:
   python eval.py --checkpoint experiments/<run>/latest.pt
-  python eval.py --checkpoint latest.pt --min-episodes 20000
+  python eval.py --checkpoint latest.pt --num-calls 10000
 """
 
 import argparse

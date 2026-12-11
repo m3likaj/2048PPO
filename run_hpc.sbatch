@@ -39,4 +39,4 @@ srun python train.py \
     ${RESUME}
 
 # Afterwards:
-#   python eval.py --checkpoint ${DATA_DIR}/<run>/latest.pt --min-episodes 20000
+#   python eval.py --checkpoint ${DATA_DIR}/<run>/latest.pt
