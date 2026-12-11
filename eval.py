@@ -22,7 +22,7 @@ from g2048_policy import make_policy, sample_logits
 
 
 @torch.no_grad()
-def evaluate(checkpoint, num_envs=4096, min_episodes=5000, device=None,
+def evaluate(checkpoint, num_envs=4096, num_calls=10000, device=None,
              seed=CONFIG['seed']):
     device = device or ('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -45,32 +45,33 @@ def evaluate(checkpoint, num_envs=4096, min_episodes=5000, device=None,
     policy.eval()
 
     obs = env.reset(seed=seed)
-    h = torch.zeros(num_envs, policy.hidden_size, device=device)
-    c = torch.zeros(num_envs, policy.hidden_size, device=device)
     bptt = CONFIG['bptt_horizon']
 
     stats = {k: [] for k in ['n', 'episode_length', 'score', 'merge_score',
                              'reached_16384', 'reached_32768',
                              'reached_65536', 'reached_131072']}
-    episodes = 0
     step = 0
-    while episodes < min_episodes:
-        if step % bptt == 0:
-            h = torch.zeros(num_envs, policy.hidden_size, device=device)
-            c = torch.zeros(num_envs, policy.hidden_size, device=device)
-        state = dict(lstm_h=h, lstm_c=c)
-        logits, _value = policy.forward_eval(obs, state)
-        h, c = state['lstm_h'], state['lstm_c']
-        action, _lp, _ent = sample_logits(logits)
-        obs, _r, terminal, _t, info = env.step(action)
-        if info is not None:
-            for k in stats:
-                stats[k].append(info[k])
-            episodes += info['n']
-        step += 1
-        if step % 5000 == 0:
-            print(f'  ... {episodes:,.0f} episodes after {step:,} steps')
-
+    # Original evaluate(): a FIXED budget of num_calls x bptt_horizon steps
+    # (default 10,000 x 64 = 640,000), with the LSTM zeroed at the start of
+    # every call -- so the policy runs on the short-horizon hidden state it was
+    # trained with. Games still running at the end are simply not flushed (the
+    # same ~1-per-env drop the original has), rather than discarding the long,
+    # successful games a min-episodes stop would throw away.
+    for _call in range(num_calls):
+        h = torch.zeros(num_envs, policy.hidden_size, device=device)
+        c = torch.zeros(num_envs, policy.hidden_size, device=device)
+        for _l in range(bptt):
+            state = dict(lstm_h=h, lstm_c=c)
+            logits, _value = policy.forward_eval(obs, state)
+            h, c = state['lstm_h'], state['lstm_c']
+            action, _lp, _ent = sample_logits(logits)
+            obs, _r, terminal, _t, info = env.step(action)
+            if info is not None:
+                for k in stats:
+                    stats[k].append(info[k])
+            step += 1
+        if (_call + 1) % 500 == 0:
+            print(f'  ... {sum(stats["n"]):,.0f} episodes after {step:,} steps')
     num_episodes = sum(stats['n'])
 
     def wmean(key):
@@ -104,8 +105,9 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--checkpoint', type=str, required=True)
     p.add_argument('--num-envs', type=int, default=4096)
-    p.add_argument('--min-episodes', type=int, default=5000)
+    p.add_argument('--num-calls', type=int, default=10000,
+                   help='64-step calls; 10000 x 64 = 640,000 steps (original).')
     p.add_argument('--device', type=str, default=None)
     p.add_argument('--seed', type=int, default=CONFIG['seed'])
     a = p.parse_args()
-    evaluate(a.checkpoint, a.num_envs, a.min_episodes, a.device, a.seed)
+    evaluate(a.checkpoint, a.num_envs, a.num_calls, a.device, a.seed)
