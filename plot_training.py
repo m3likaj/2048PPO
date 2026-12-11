@@ -41,7 +41,7 @@ MILESTONES = [(13, '8192'), (14, '16384'), (15, '32768'),
 # level -- this removes the ramp too, not just the deepest point. The leading
 # edge of the log (which itself starts at a resume) is handled the same way
 # against a forward reference.
-MASK_DIPS = True
+MASK_DIPS = False
 MASK_DROP = 0.80      # a point < 0.80 * trailing trend starts a dip
 MASK_RECOVER = 0.93   # keep masking until back >= 0.93 * pre-drop level
 MASK_TREND = 20       # trailing finite points used to estimate the trend

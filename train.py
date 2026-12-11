@@ -380,6 +380,14 @@ class Trainer:
             'global_step': self.global_step,
             'xcum': dict(self.xcum),
             'reports_written': self.reports_written,
+            'lifetime_max_tile': self.env.lifetime_max_tile.detach().cpu(),
+            'rng': {
+               'env_gen': self.env.gen.get_state(),
+        'torch_cpu': torch.get_rng_state(),
+        'torch_cuda': (torch.cuda.get_rng_state_all()
+                       if torch.cuda.is_available() else None),
+        'numpy': np.random.get_state(),
+        },
             'config': {k: v for k, v in self.cfg.items()},
         }, path)
         # latest.pt duplicates the full state so --resume (added for
@@ -392,6 +400,7 @@ class Trainer:
             'global_step': self.global_step,
             'xcum': dict(self.xcum),
             'reports_written': self.reports_written,
+            'lifetime_max_tile': self.env.lifetime_max_tile.detach().cpu(),
             'config': {k: v for k, v in self.cfg.items()},
         }, os.path.join(self.run_dir, 'latest.pt'))
         return path
@@ -498,6 +507,24 @@ def main():
             for k, v in ckpt.get('xcum', {}).items():
                 trainer.xcum[k] = v
             trainer.reports_written = ckpt.get('reports_written', 0)
+            # Restore the env's curriculum state so the scaffolding ratchet
+            # survives a resume (without this, lifetime resets to 0 every
+            # session and the curriculum restarts from the easiest branch).
+            lt = ckpt.get('lifetime_max_tile')
+            if lt is not None:
+                env_lt = trainer.env.lifetime_max_tile
+                lt = lt.to(env_lt.device)
+                if lt.numel() == env_lt.numel():
+                    env_lt.copy_(lt)  # same num_envs: per-env restore
+                else:
+                    env_lt.fill_(int(lt.max()))  # different num_envs: restore the level
+            rng = ckpt.get('rng')
+            if rng is not None:
+                trainer.env.gen.set_state(rng['env_gen'].cpu())
+                torch.set_rng_state(rng['torch_cpu'].cpu())
+                if rng.get('torch_cuda') is not None and torch.cuda.is_available():
+                    torch.cuda.set_rng_state_all([t.cpu() for t in rng['torch_cuda']])
+                np.random.set_state(rng['numpy'])
         else:
             print('WARNING: checkpoint has no optimizer state '
                   '(policy-only file); counters start from 0. '
