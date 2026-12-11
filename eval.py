@@ -47,6 +47,7 @@ def evaluate(checkpoint, num_envs=4096, min_episodes=5000, device=None,
     obs = env.reset(seed=seed)
     h = torch.zeros(num_envs, policy.hidden_size, device=device)
     c = torch.zeros(num_envs, policy.hidden_size, device=device)
+    bptt = CONFIG['bptt_horizon']
 
     stats = {k: [] for k in ['n', 'episode_length', 'score', 'merge_score',
                              'reached_16384', 'reached_32768',
@@ -54,12 +55,14 @@ def evaluate(checkpoint, num_envs=4096, min_episodes=5000, device=None,
     episodes = 0
     step = 0
     while episodes < min_episodes:
+        if step % bptt == 0:
+            h = torch.zeros(num_envs, policy.hidden_size, device=device)
+            c = torch.zeros(num_envs, policy.hidden_size, device=device)
         state = dict(lstm_h=h, lstm_c=c)
         logits, _value = policy.forward_eval(obs, state)
         h, c = state['lstm_h'], state['lstm_c']
         action, _lp, _ent = sample_logits(logits)
         obs, _r, terminal, _t, info = env.step(action)
-        # LSTM state carries across auto-resets, matching training collection.
         if info is not None:
             for k in stats:
                 stats[k].append(info[k])

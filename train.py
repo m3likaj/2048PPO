@@ -401,6 +401,13 @@ class Trainer:
             'xcum': dict(self.xcum),
             'reports_written': self.reports_written,
             'lifetime_max_tile': self.env.lifetime_max_tile.detach().cpu(),
+            'rng': {
+                'env_gen': self.env.gen.get_state(),
+                'torch_cpu': torch.get_rng_state(),
+                'torch_cuda': (torch.cuda.get_rng_state_all()
+                               if torch.cuda.is_available() else None),
+                'numpy': np.random.get_state(),
+            },
             'config': {k: v for k, v in self.cfg.items()},
         }, os.path.join(self.run_dir, 'latest.pt'))
         return path
