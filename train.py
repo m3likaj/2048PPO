@@ -553,6 +553,7 @@ def main():
     last_report_epoch = -1
     wall_start = time.time()
     stopped_early = False
+    losses = {}
 
     while trainer.global_step < cfg['total_timesteps']:
         # Graceful stop before a Kaggle/SLURM session is killed: checkpoint

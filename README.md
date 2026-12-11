@@ -81,8 +81,9 @@ python train.py --num-envs 4096 --total-timesteps 1e9 \
     --data-dir /kaggle/working/experiments
 python train.py --resume /kaggle/working/experiments/<run>/latest.pt
 
-# Evaluate a checkpoint (original protocol: scaffolding off):
-python eval.py --checkpoint experiments/<run>/latest.pt --min-episodes 5000
+# Evaluate a checkpoint (original protocol: 4096 envs, 640k steps,
+# LSTM reset per 64-step call, scaffolding off):
+python eval.py --checkpoint experiments/<run>/latest.pt
 ```
 
 Wall-clock expectations are hardware-dependent; as rough orientation, the
@@ -165,14 +166,19 @@ differences, all forced by the port target or disclosed conveniences:
 3. **Vectorization topology.** Original: 4 worker processes × 4096 C envs =
    16 384 agents. Port: one process, 16 384 GPU-vectorized envs. Agent
    count, batch math, and the trainer's view of the data are identical.
-4. **Optimizer packaging.** `heavyball` is pinned to **2.1.4** because 3.x
-   removed `ForeachMuon`. The optimizer call itself is verbatim. A
-   `--optimizer adam` fallback flag exists but the default is the original
-   muon.
+4. **Optimizer packaging.** `heavyball` must be pinned to a **2.x** release:
+   3.x removed `ForeachMuon`, and an open `>=2.2.0` resolves to 3.x and fails
+   to import. The comparison runs use **2.1.4**; the replication run uses
+   **2.2.2** (kywch's `setup.py` requires `>=2.2.0`). The optimizer call is
+   verbatim across both. A `--optimizer adam` fallback flag exists but the
+   default is the original muon.
 5. **`--resume` (addition).** The original only supports policy-only
    `load_model_path` (also provided here). Because Kaggle kills sessions
-   after ~9–12 h, `latest.pt` stores full state (optimizer, scheduler,
-   epoch, step) and `--resume` restores it.
+   after ~9–12 h, `latest.pt` stores full state — optimizer, scheduler,
+   epoch, step, the env's curriculum state (`lifetime_max_tile`) and the
+   env/torch/numpy RNG states — and `--resume` restores all of it, so a run
+   chunked across sessions tracks a continuous run: the curriculum ratchet
+   and random stream are preserved, not reset to the seed each session.
 6. **AMP context.** The original wraps forward passes in
    `torch.amp.autocast(dtype=float32)` — a no-op at float32 precision. The
    port simply runs float32 without the context (numerically identical).
